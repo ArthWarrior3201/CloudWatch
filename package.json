@@ -1,0 +1,19 @@
+{
+  "name": "cloudwatch",
+  "version": "1.0.0",
+  "description": "CloudWatch: a free video platform with Zaps and live streaming, stored on FastFlare CDN",
+  "main": "server/index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node --no-warnings server/index.js",
+    "dev": "node --no-warnings --watch server/index.js"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.22.3",
+    "hash-wasm": "^4.13.0"
+  }
+}

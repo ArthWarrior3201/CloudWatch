@@ -1,0 +1,96 @@
+# CloudWatch
+
+A free video platform: long videos, **Zaps** (short vertical videos), and **live streaming**, with every
+file stored encrypted on **FastFlare CDN**. Accounts are free and need no email.
+
+## Features
+
+- **Videos**: upload (straight from the browser to FastFlare, with progress and speed), automatic
+  thumbnails (pick one of three frames or upload your own), title, description with clickable links,
+  `#hashtags` and `1:23` timestamps, tags, category, and visibility (public, unlisted, private).
+- **Watch page**: resumes where you left off, autoplay of the next video, theater mode, keyboard
+  shortcuts (`k`/space, `j`/`l`, arrow keys, `m`, `f`, `t`, `0`-`9`), likes and dislikes, share with a start
+  time, Watch later, save to a playlist, and related videos.
+- **Zaps**: a full-screen, snap-scrolling feed of vertical videos up to 3 minutes. Swipe or press ↑/↓,
+  tap to pause, and use a comments side panel. Short vertical uploads are detected as Zaps
+  automatically.
+- **Live**: go live from your camera or your screen. Screen shares can mix in your microphone, and
+  you can pick the camera, microphone and quality. Includes live chat, a live viewer count, likes,
+  "jump to live", a latency readout, notifications to subscribers, and the stream's peak viewers in Studio.
+- **Channels**: banner, picture, description, and tabs for Videos, Zaps, Playlists and About, sorted
+  by latest, popular or oldest.
+- **Counts**: views (one per viewer every 6 hours, counted after 10 s of watching or 3 s for a Zap), likes and
+  dislikes, comment likes, replies and subscribers. Views and likes are totalled per channel in Studio.
+- **Home** (ranked feed and category chips), **Trending**, **Subscriptions**, **Search** (full text, by
+  type, sort by relevance, date or views), **History**, **Liked videos**, **Watch later**, **Playlists**, and
+  **Notifications** (new uploads, go-lives, comments, replies, subscribers).
+- **Studio**: totals, plus editing and deleting of your videos and Zaps, and a history of your streams.
+- **Settings**: name, bio, picture and banner (also stored on FastFlare), password change, and account deletion.
+
+## Run it
+
+Needs Node.js 22.5 or newer, for the built-in `node:sqlite`.
+
+```bash
+npm install
+npm start            # http://localhost:3000
+```
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PORT` | `3000` | HTTP port |
+| `FASTFLARE_API` | `https://129-225-87-247.sslip.io` | The FastFlare server (the one the public Live CDN page uses) |
+| `FASTFLARE_TOKEN` | (empty) | Optional FastFlare owner token, for server-side uploads |
+| `CW_MASTER_SECRET` | auto-generated in `data/master.key` | The secret that seals every FastFlare key. **Back it up**: without it, no stored video can be played again. |
+| `CW_DATA_DIR` | `./data` | Holds the SQLite database and `master.key` |
+| `TRUST_PROXY` | (unset) | Set to `1` behind a reverse proxy, so rate limits and view counting see real client IPs |
+
+Browsers only allow the camera and screen capture on **HTTPS** (or `localhost`), so put CloudWatch
+behind HTTPS (for example Caddy or nginx) before going live from other machines.
+
+## How storage and keys work
+
+1. **Upload.** The browser sends the file straight to FastFlare (`PUT /cdn/upload?video=1&done=1`).
+   FastFlare encrypts it (AES-256-GCM) and returns a bundle id and a **decryption key** (`ffk_…`).
+   Sending it from the browser means the upload counts against the uploader's own FastFlare quota,
+   not the CloudWatch server's.
+2. **Register.** The browser passes the bundle id and key to CloudWatch. CloudWatch checks the key with
+   FastFlare (`GET /cdn/ID?list=1`), then stores it **sealed**:
+   `wrappingKey = Argon2id(CW_MASTER_SECRET, random 16-byte salt)` (19 MiB, 3 passes), and the key is
+   encrypted with AES-256-GCM under it. Every key has its own random salt. The sealed record is public
+   (`GET /api/videos/:id/key`, and the key button on the watch page).
+
+   A key can't be hashed with bcrypt or Argon2 alone, because a hash can't be reversed into the key that
+   plays the video. Argon2id is used to derive the wrapping key instead. Passwords are hashed one-way
+   with Argon2id.
+3. **Play.** When someone presses play, CloudWatch opens the key on the server and streams the file from
+   FastFlare (`GET /cdn/ID/NAME` with `X-FF-Key` and `Range`), so seeking works and the key never reaches the browser.
+4. **Delete.** Deleting a video or an account drops its sealed key, so the encrypted copy on FastFlare
+   can never be opened again.
+
+## How live works
+
+- CloudWatch starts the stream on FastFlare (`POST /cdn/live/start`) and keeps the stream key and
+  publish token sealed. The broadcaster's browser records one-second pieces (MediaRecorder, H.264 MP4
+  where supported, otherwise WebM) and sends them in order straight to FastFlare.
+- Viewers get the pieces from CloudWatch, which fetches each piece from FastFlare **once**, keeps it in
+  memory for about 100 s, and serves it to every viewer. Playback uses Media Source Extensions and joins
+  near the live edge.
+- If the broadcaster closes the page or stops sending its 10-second heartbeat, the stream ends after 30 s.
+
+### Limits to know
+
+- Live streams only keep about the last 90 seconds and aren't recorded.
+- Best in Chrome, Edge and Firefox. iPhone viewers can watch stored videos. For live streams on iPhone, it depends on the video format the broadcaster's browser records in.
+- Live video goes through the FastFlare VM, so its upload speed limits how many people can watch at once.
+
+## Project layout
+
+```
+server/index.js      HTTP API, sessions, feeds, media proxy
+server/live.js       Live streams: start/end, piece cache, chat and viewers (Server-Sent Events)
+server/fastflare.js  FastFlare CDN client
+server/crypto.js     Argon2id + AES-256-GCM key sealing, password hashing
+server/db.js         SQLite schema
+public/              The web app (no build step: plain ES modules)
+```
