@@ -1,4 +1,5 @@
-import { state, get, post, token, APP_BASE } from './api.js';
+import { state, get, post, token, APP_BASE, BACKEND } from './api.js';
+import { mediaReady } from './ff-media.js';
 import { html, $, $$, icon, LOGO, avatar, ago, toast, raw, esc, emptyState } from './ui.js';
 import * as feeds from './views/feeds.js';
 import * as watch from './views/watch.js';
@@ -230,6 +231,8 @@ export async function refreshMe() {
     history.replaceState(null, '', base + '#/' + location.pathname.slice(base.length) + location.search);
   }
   header();
+  // With no CloudWatch server, videos and pictures play straight from FastFlare through ff-sw.js.
+  if (BACKEND === 'fastflare-data') await mediaReady().catch((e) => toast(e.message, true));
   try {
     const [me, cfg, cats] = await Promise.all([get('/api/me'), get('/api/config'), get('/api/categories')]);
     state.user = me.user; state.unread = me.unread || 0; state.config = cfg; state.categories = cats.categories;

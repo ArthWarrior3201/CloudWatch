@@ -90,6 +90,21 @@ behind HTTPS (for example Caddy or nginx) before going live from other machines.
 - Best in Chrome, Edge and Firefox. iPhone viewers can watch stored videos. For live streams on iPhone, it depends on the video format the broadcaster's browser records in.
 - Live video goes through the FastFlare VM, so its upload speed limits how many people can watch at once.
 
+## Moving to FastFlare Data (no CloudWatch server)
+
+The plan is to run CloudWatch with **no server of its own**: the website on GitHub Pages, and videos,
+live streams and all the small data (subscribers, thumbnails, comments…) on the FastFlare VM. That
+waits for **FastFlare Data** (`data.html`). Already prepared:
+
+- `docs/DATA-CONTRACT.md`: everything CloudWatch needs FastFlare Data to store and do, plus open questions.
+- `public/config.js` → `BACKEND: 'fastflare-data'` switches the app to `public/js/backends/fastflare-data.js`,
+  which lists every call the app makes (54 routes), ready to be implemented on FastFlare Data.
+- `public/ff-sw.js` + `public/js/ff-media.js`: videos and pictures play straight from FastFlare CDN (the
+  worker adds the `X-FF-Key` header, seeking included).
+- `LivePlayer` with `source: { api, id, key }` plays live streams and replays straight from FastFlare Live CDN.
+
+Until then, the default `BACKEND: 'server'` keeps using the API in `server/`.
+
 ## Deploying (GitHub Pages + an API server)
 
 CloudWatch is split the same way as TurboShot:

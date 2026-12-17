@@ -16,16 +16,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class LivePlayer {
   // cb: onStatus(text), onEnded(), onNeedClick(bool), onInfo(info)
+  // cb.source = { api, id, key }: read the pieces straight from FastFlare Live CDN with the stream's
+  // key (no CloudWatch server). Without it, pieces come through the CloudWatch API.
   constructor(video, streamId, cb = {}) {
     this.v = video; this.id = streamId; this.cb = cb;
-    this.base = apiUrl(`/api/streams/${streamId}`);
+    const src = cb.source;
+    this.direct = !!(src && src.api && src.id && src.key);
+    this.base = this.direct ? `${src.api.replace(/\/+$/, '')}/cdn/live/${src.id}` : apiUrl(`/api/streams/${streamId}`);
+    this.headers = this.direct ? { 'X-FF-Key': src.key } : {};
     this.gen = 0; this.stopped = false; this.pending = []; this.synced = false; this.seekTo = null; this.seq = 1;
   }
-  get(seq) { return fetch(`${this.base}/seg/${seq}`, { cache: 'no-store', credentials: 'omit' }); }
+  get(seq) {
+    return fetch(this.direct ? `${this.base}/${seq}` : `${this.base}/seg/${seq}`, { headers: this.headers, cache: 'no-store', credentials: 'omit' });
+  }
   async getInfo() {
-    const r = await fetch(`${this.base}/state`, { cache: 'no-store' });
+    const r = await fetch(this.direct ? this.base : `${this.base}/state`, { headers: this.headers, cache: 'no-store', credentials: 'omit' });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.message || 'This stream is not available.');
+    // FastFlare answers 404 once a recording is past its 30 days (or never existed).
+    if (this.direct && r.status === 404) return { ended: true, gone: true };
+    if (!r.ok) throw new Error(j.message || (j.error === 'invalid_key' ? 'The stream key was refused.' : 'This stream is not available.'));
     return j;
   }
   get ended() { return !!(this.info && this.info.ended); }

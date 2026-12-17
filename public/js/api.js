@@ -6,6 +6,9 @@ export const state = { user: null, unread: 0, config: null, categories: [] };
 // config.js points it at the API server (like TurboShot's config.js).
 const cfg = window.CLOUDWATCH || {};
 export const API = String(cfg.API_BASE || '').replace(/\/+$/, '');
+// Which backend answers the app's calls: 'server' (the Node API in server/) or 'fastflare-data'.
+export const BACKEND = cfg.BACKEND === 'fastflare-data' ? 'fastflare-data' : 'server';
+export const FF_API = String(cfg.FASTFLARE_API || 'https://129-225-87-247.sslip.io').replace(/\/+$/, '');
 // The app's own base address (e.g. https://user.github.io/CloudWatch/), for share links.
 export const APP_BASE = new URL('..', import.meta.url).href;
 export const appUrl = (path) => APP_BASE + '#' + path;
@@ -31,6 +34,12 @@ function absolutize(v) {
 export class ApiError extends Error { constructor(status, code, msg) { super(msg); this.status = status; this.code = code; } }
 
 export async function api(method, url, body) {
+  // FastFlare Data mode: no CloudWatch server; calls are answered by the adapter.
+  if (BACKEND === 'fastflare-data') {
+    const { handle } = await import('./backends/fastflare-data.js');
+    try { return absolutize(await handle(method, url, body, FF_API)); }
+    catch (e) { throw new ApiError(e.status || 0, e.code, e.message); }
+  }
   const opt = { method, headers: authHeaders(), credentials: 'omit', cache: 'no-store' };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   let r;
