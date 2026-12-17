@@ -1,4 +1,4 @@
-import { state, get, post } from './api.js';
+import { state, get, post, token, APP_BASE } from './api.js';
 import { html, $, $$, icon, LOGO, avatar, ago, toast, raw, esc, emptyState } from './ui.js';
 import * as feeds from './views/feeds.js';
 import * as watch from './views/watch.js';
@@ -33,27 +33,31 @@ const routes = [
   [/^\/(login|signup)$/, account.authPage, 'auth'],
 ];
 
+// Routes live after the "#" (e.g. #/watch/ID), so the app works as plain files on GitHub Pages,
+// which has no server to send every address to index.html.
+export function here() { return location.hash.replace(/^#/, '') || '/'; }
 export function go(url, { replace = false } = {}) {
-  if (replace) history.replaceState({}, '', url); else history.pushState({}, '', url);
+  if (replace) history.replaceState(null, '', '#' + url); else history.pushState(null, '', '#' + url);
   render();
 }
-window.addEventListener('popstate', render);
+// Back/forward between #/ routes fires hashchange (pushState doesn't, so go() renders itself).
+window.addEventListener('hashchange', render);
 document.addEventListener('click', (e) => {
-  const a = e.target.closest('a[href]');
+  const a = e.target.closest('a[href^="#/"]');
   if (!a || a.target || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  const u = new URL(a.href, location.href);
-  if (u.origin !== location.origin || u.pathname.startsWith('/media/') || u.pathname.startsWith('/api/')) return;
   e.preventDefault();
-  if (u.pathname + u.search === location.pathname + location.search && !u.hash) { window.scrollTo(0, 0); return; }
-  go(u.pathname + u.search + u.hash);
+  const to = a.getAttribute('href').slice(1);
+  if (to === here()) { window.scrollTo(0, 0); return; }
+  go(to);
 });
 
 async function render() {
   if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
   document.body.classList.remove('side-open', 'zaps-mode', 'no-side');
   $$('.modal-wrap').forEach((m) => m.remove());
-  const path = decodeURIComponent(location.pathname).replace(/\/+$/, '') || '/';
-  const query = new URLSearchParams(location.search);
+  const u = new URL(here(), 'http://x');
+  const path = decodeURIComponent(u.pathname).replace(/\/+$/, '') || '/';
+  const query = u.searchParams;
   let match = null, handler = notFound, key = null;
   for (const [re, fn, k] of routes) { const m = path.match(re); if (m) { match = m; handler = fn; key = k || m[1]; break; } }
   markNav(path);
@@ -80,14 +84,14 @@ function notFound(ctx) {
 }
 export function needLogin(ctx, what = 'continue') {
   if (state.user) return false;
-  ctx.app.innerHTML = String(emptyState('user', 'Sign in to ' + what, 'Accounts are free and need no email.', html`<a class="btn primary" href="/login?next=${encodeURIComponent(location.pathname + location.search)}">Sign in</a> <a class="btn" href="/signup?next=${encodeURIComponent(location.pathname + location.search)}">Create account</a>`));
+  ctx.app.innerHTML = String(emptyState('user', 'Sign in to ' + what, 'Accounts are free and need no email.', html`<a class="btn primary" href="/login?next=${encodeURIComponent(here())}">Sign in</a> <a class="btn" href="/signup?next=${encodeURIComponent(here())}">Create account</a>`));
   return true;
 }
 // Used by views for actions that need an account (like, subscribe, comment…).
 export function requireUser(what = 'do that') {
   if (state.user) return true;
   toast(`Sign in to ${what}`);
-  go('/login?next=' + encodeURIComponent(location.pathname + location.search));
+  go('/login?next=' + encodeURIComponent(here()));
   return false;
 }
 
@@ -136,7 +140,7 @@ export function topRight() {
     <a href="/studio">${icon('studio')} CloudWatch Studio</a>
     <a href="/settings">${icon('gear')} Settings</a><hr>
     <button class="item" id="logout">${icon('logout')} Sign out</button>`, (m) => {
-    $('#logout', m).onclick = async () => { await post('/api/auth/logout'); state.user = null; state.unread = 0; topRight(); side(); go('/'); };
+    $('#logout', m).onclick = async () => { try { await post('/api/auth/logout'); } catch {} token.set(''); state.user = null; state.unread = 0; topRight(); side(); go('/'); };
   });
   $('#bell-btn').onclick = (e) => notifications(e.currentTarget);
 }
@@ -201,10 +205,10 @@ export async function side(refresh = true) {
     <hr>
     ${u ? link('/golive', 'live', 'Go live', 'golive') : html`<div style="padding:8px 12px" class="muted small">Sign in to like videos, comment and subscribe.<br><br><a class="btn sm primary" href="/login">Sign in</a></div>`}
     <div class="foot">CloudWatch · free forever, no email needed.<br>Videos stored encrypted on FastFlare CDN.</div>`);
-  markNav(location.pathname);
+  markNav(new URL(here(), 'http://x').pathname);
 }
 function markNav(path) {
-  $$('#side a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === path || (path === '/' && a.dataset.k === 'home') || (a.dataset.k === 'zaps' && path.startsWith('/zaps'))));
+  $$('#side a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + path || (path === '/' && a.dataset.k === 'home') || (a.dataset.k === 'zaps' && path.startsWith('/zaps'))));
 }
 
 // Unread notification count, refreshed now and then.
@@ -220,6 +224,11 @@ export async function refreshMe() {
 }
 
 (async function boot() {
+  // An old-style address (/watch/ID) becomes #/watch/ID.
+  const base = new URL(APP_BASE).pathname;
+  if (!location.hash && location.pathname.length > base.length && location.pathname.startsWith(base)) {
+    history.replaceState(null, '', base + '#/' + location.pathname.slice(base.length) + location.search);
+  }
   header();
   try {
     const [me, cfg, cats] = await Promise.all([get('/api/me'), get('/api/config'), get('/api/categories')]);

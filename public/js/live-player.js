@@ -1,3 +1,4 @@
+import { apiUrl } from './api.js';
 // Live and replay playback for FastFlare Live CDN streams (fetched through CloudWatch).
 // FastFlare keeps every one-second piece of a stream (for 30 days), so viewers can rewind to the
 // start while it's live, and watch the whole thing as a recording once it ends. Same method as
@@ -17,10 +18,10 @@ export class LivePlayer {
   // cb: onStatus(text), onEnded(), onNeedClick(bool), onInfo(info)
   constructor(video, streamId, cb = {}) {
     this.v = video; this.id = streamId; this.cb = cb;
-    this.base = `/api/streams/${streamId}`;
+    this.base = apiUrl(`/api/streams/${streamId}`);
     this.gen = 0; this.stopped = false; this.pending = []; this.synced = false; this.seekTo = null; this.seq = 1;
   }
-  get(seq) { return fetch(`${this.base}/seg/${seq}`, { cache: 'no-store', credentials: 'same-origin' }); }
+  get(seq) { return fetch(`${this.base}/seg/${seq}`, { cache: 'no-store', credentials: 'omit' }); }
   async getInfo() {
     const r = await fetch(`${this.base}/state`, { cache: 'no-store' });
     const j = await r.json().catch(() => ({}));

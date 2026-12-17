@@ -60,21 +60,33 @@ function rate(name, limit, windowMs) {
 // ---------------------------------------------------------------------------------------------
 // Sessions (no email needed: a handle and a password make an account)
 // ---------------------------------------------------------------------------------------------
-const COOKIE = 'cw_session';
 const SESSION_MS = 60 * 24 * 3600 * 1000;
-function readCookie(req, name) {
-  const h = req.headers.cookie || '';
-  for (const part of h.split(';')) { const i = part.indexOf('='); if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim()); }
-  return null;
-}
-function setSession(res, userId, req) {
+// Sessions are bearer tokens (Authorization: Bearer ...), not cookies: the pages can be on GitHub
+// Pages while the API is on another site, and browsers block cookies between sites.
+function newSession(userId) {
   const t = C.token(32);
   run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)', C.sha256(t), userId, now(), now() + SESSION_MS);
-  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `${COOKIE}=${t}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure}`);
+  return t;
 }
+const bearer = (req) => { const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(req.get('authorization') || ''); return m ? m[1] : null; };
+
+// CORS: the pages may be served from GitHub Pages (or anywhere listed in CW_ALLOWED_ORIGINS).
+const ALLOWED = new Set((process.env.CW_ALLOWED_ORIGINS || 'https://arthwarrior3201.github.io').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean));
 app.use((req, res, next) => {
-  const t = readCookie(req, COOKIE);
+  const o = req.get('origin');
+  if (o && (ALLOWED.has(o) || ALLOWED.has('*') || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o))) {
+    res.setHeader('Access-Control-Allow-Origin', o);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CW, Range');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PATCH, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges');
+    res.setHeader('Access-Control-Max-Age', '86400');
+  }
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  next();
+});
+app.use((req, res, next) => {
+  const t = bearer(req);
   if (t) {
     const s = one('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?', C.sha256(t), now());
     if (s) req.user = s;
@@ -109,7 +121,7 @@ function videoOut(v) {
   return {
     id: v.id, kind: v.kind, title: v.title, duration: v.duration, views: v.views, likes: v.likes,
     createdAt: v.created_at, visibility: v.visibility, width: v.width, height: v.height,
-    thumb: v.thumb_asset ? `/media/thumb/${v.id}?v=${v.thumb_asset}` : null,
+    thumb: v.thumb_asset ? mediaUrl('thumb', v, `?v=${v.thumb_asset}`) : null,
     channel: { id: v.user_id, handle: v.handle, name: v.display_name, avatar: v.avatar_asset ? `/media/avatar/${v.user_id}?v=${v.avatar_asset}` : null },
   };
 }
@@ -124,6 +136,21 @@ function streamOut(s, viewersNow) {
   };
 }
 function canSee(v, user) { return v.visibility !== 'private' || (user && user.id === v.user_id); }
+// <video> and <img> can't send the sign-in header, so a private video's media links carry a
+// signature (valid 12 hours) that only the owner is ever given.
+function mediaUrl(kind, v, extra = '') {
+  let u = `/media/${kind}/${v.id}${extra}`;
+  if (v.visibility === 'private') {
+    const e = Math.floor(now() / 1000) + 12 * 3600;
+    u += (u.includes('?') ? '&' : '?') + `e=${e}&s=${C.sign(`${kind}:${v.id}:${e}`)}`;
+  }
+  return u;
+}
+function mediaAllowed(req, kind, v) {
+  if (canSee(v, req.user)) return true;
+  const e = Number(req.query.e);
+  return e > now() / 1000 && typeof req.query.s === 'string' && C.verifySig(`${kind}:${req.params.id}:${e}`, req.query.s);
+}
 function notify(userIds, type, actorId, extra = {}) {
   const st = q('INSERT INTO notifications (user_id, type, actor_id, video_id, stream_id, comment_id, created_at) VALUES (?,?,?,?,?,?,?)');
   for (const uid of userIds) if (uid !== actorId) st.run(uid, type, actorId, extra.video || null, extra.stream || null, extra.comment || null, now());
@@ -151,8 +178,8 @@ app.post('/api/auth/signup', rate('signup', 5, 3600e3), wrap(async (req, res) =>
   if (one('SELECT 1 FROM users WHERE handle = ?', handle)) throw bad('handle_taken', 'That handle is taken.');
   const hash = await C.hashPassword(password);
   const r = run('INSERT INTO users (handle, display_name, password_hash, created_at) VALUES (?,?,?,?)', handle, name, hash, now());
-  setSession(res, Number(r.lastInsertRowid), req);
-  res.status(201).json({ user: channelOut(one('SELECT * FROM users WHERE id = ?', r.lastInsertRowid), true) });
+  const token = newSession(Number(r.lastInsertRowid));
+  res.status(201).json({ token, user: channelOut(one('SELECT * FROM users WHERE id = ?', r.lastInsertRowid), true) });
 }));
 
 app.post('/api/auth/login', rate('login', 20, 900e3), wrap(async (req, res) => {
@@ -160,14 +187,12 @@ app.post('/api/auth/login', rate('login', 20, 900e3), wrap(async (req, res) => {
   const u = one('SELECT * FROM users WHERE handle = ?', handle);
   const ok = u && await C.verifyPassword(String(req.body.password || ''), u.password_hash);
   if (!ok) throw new HttpError(401, 'bad_login', 'That handle and password don\'t match.');
-  setSession(res, u.id, req);
-  res.json({ user: channelOut(u, true) });
+  res.json({ token: newSession(u.id), user: channelOut(u, true) });
 }));
 
 app.post('/api/auth/logout', (req, res) => {
-  const t = readCookie(req, COOKIE);
+  const t = bearer(req);
   if (t) run('DELETE FROM sessions WHERE token_hash = ?', C.sha256(t));
-  res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
   res.json({ ok: true });
 });
 
@@ -204,8 +229,7 @@ app.post('/api/me/password', auth, rate('pw', 10, 3600e3), wrap(async (req, res)
   if (typeof nw !== 'string' || nw.length < 8 || nw.length > 200) throw bad('weak_password', 'Use a password of at least 8 characters.');
   run('UPDATE users SET password_hash = ? WHERE id = ?', await C.hashPassword(nw), req.user.id);
   run('DELETE FROM sessions WHERE user_id = ?', req.user.id);
-  setSession(res, req.user.id, req);
-  res.json({ ok: true });
+  res.json({ ok: true, token: newSession(req.user.id) });
 }));
 
 app.delete('/api/me', auth, wrap(async (req, res) => {
@@ -219,7 +243,6 @@ app.delete('/api/me', auth, wrap(async (req, res) => {
     run('DELETE FROM assets WHERE owner_id = ?', req.user.id);
     run('DELETE FROM users WHERE id = ?', req.user.id);
   });
-  res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
   res.json({ ok: true });
 }));
 
@@ -294,7 +317,7 @@ app.get('/api/videos/:id', (req, res, next) => {
   const o = videoOut(v);
   o.description = v.description; o.tags = v.tags ? v.tags.split(',') : []; o.category = v.category;
   o.dislikes = v.dislikes; o.commentCount = v.comment_count;
-  o.src = `/media/video/${v.id}`;
+  o.src = mediaUrl('video', v);
   o.channel.subscribers = subCount(v.user_id);
   o.mine = !!(req.user && req.user.id === v.user_id);
   if (req.user) {
@@ -549,7 +572,7 @@ function page0(req) { return !req.query.seen; }
 function zapOut(user) {
   return (v) => {
     const o = videoOut(v);
-    o.src = `/media/video/${v.id}`; o.description = v.description; o.commentCount = v.comment_count; o.dislikes = v.dislikes;
+    o.src = mediaUrl('video', v); o.description = v.description; o.commentCount = v.comment_count; o.dislikes = v.dislikes;
     if (user) {
       const r = one('SELECT value FROM reactions WHERE video_id = ? AND user_id = ?', v.id, user.id);
       o.myReaction = r ? r.value : 0;
@@ -719,12 +742,12 @@ function sendImage(res, item) {
 }
 app.get('/media/video/:id', wrap(async (req, res) => {
   const v = one('SELECT v.visibility, v.user_id, a.* FROM videos v JOIN assets a ON a.id = v.video_asset WHERE v.id = ?', req.params.id);
-  if (!v || !canSee(v, req.user)) return res.status(404).end();
+  if (!v || !mediaAllowed(req, 'video', v)) return res.status(404).end();
   await sendAsset(req, res, v, { image: false });
 }));
 app.get('/media/thumb/:id', wrap(async (req, res) => {
   const v = one('SELECT v.visibility, v.user_id, a.* FROM videos v JOIN assets a ON a.id = v.thumb_asset WHERE v.id = ?', req.params.id);
-  if (!v || !canSee(v, req.user)) return res.status(404).end();
+  if (!v || !mediaAllowed(req, 'thumb', v)) return res.status(404).end();
   await sendAsset(req, res, v, { image: true });
 }));
 app.get('/media/:which(avatar|banner)/:uid', wrap(async (req, res) => {
@@ -740,7 +763,9 @@ app.get('/media/:which(avatar|banner)/:uid', wrap(async (req, res) => {
 const PUB = path.join(__dirname, '..', 'public');
 app.use(express.static(PUB, { index: false, maxAge: '1h' }));
 app.use('/api', (req, res, next) => next(new HttpError(404, 'not_found')));
-app.get('*', (req, res) => res.sendFile(path.join(PUB, 'index.html')));
+// The app uses #/ routes; an old-style address like /watch/ID is sent to /#/watch/ID.
+app.get('/', (req, res) => res.sendFile(path.join(PUB, 'index.html')));
+app.get('*', (req, res) => res.redirect(302, '/#' + req.originalUrl));
 
 app.use((err, req, res, next) => {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.code, message: err.message });

@@ -68,7 +68,11 @@ async function verifyPassword(pw, hash) {
   try { return await argon2Verify({ password: pw, hash }); } catch { return false; }
 }
 
+// Short signatures for links (private media, broadcaster's chat connection).
+function sign(text) { return crypto.createHmac('sha256', Buffer.concat([Buffer.from('cw-link:'), master])).update(text).digest('base64url').slice(0, 32); }
+function verifySig(text, sig) { const a = Buffer.from(sign(text)), b = Buffer.from(String(sig)); return a.length === b.length && crypto.timingSafeEqual(a, b); }
+
 const token = (n = 24) => crypto.randomBytes(n).toString('base64url');
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
-module.exports = { loadMasterSecret, sealKey, openKey, publicView, hashPassword, verifyPassword, token, sha256 };
+module.exports = { sign, verifySig, loadMasterSecret, sealKey, openKey, publicView, hashPassword, verifyPassword, token, sha256 };

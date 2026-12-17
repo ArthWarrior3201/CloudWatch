@@ -133,7 +133,7 @@ function mount(app, c) {
     const s = st(id); s.key = ff.key; s.ffId = ff.id;
     notify(all('SELECT subscriber_id FROM subscriptions WHERE channel_id = ?', req.user.id).map((r) => r.subscriber_id), 'live', req.user.id, { stream: id });
     // Only the broadcaster ever receives the publish token.
-    res.status(201).json({ stream: streamOut(getStream(id), 0), publish: { api: FF.API, id: ff.id, key: ff.key, token: ff.publish } });
+    res.status(201).json({ stream: streamOut(getStream(id), 0), ownerKey: C.sign('owner:' + id), publish: { api: FF.API, id: ff.id, key: ff.key, token: ff.publish } });
   }));
 
   const ownLive = (req) => {
@@ -206,7 +206,8 @@ function mount(app, c) {
     const S = st(s.id);
     res.write(`event: history\ndata: ${JSON.stringify(S.chat.slice(-60))}\n\n`);
     if (s.status !== 'live') { res.write('event: ended\ndata: {}\n\n'); return res.end(); }
-    const isOwner = req.user && req.user.id === s.user_id;
+    // EventSource can't send the sign-in header; the broadcaster's page proves itself with ownerKey.
+    const isOwner = (req.user && req.user.id === s.user_id) || (typeof req.query.pub === 'string' && C.verifySig('owner:' + s.id, req.query.pub));
     const vk = req.user ? 'u' + req.user.id : 'ip' + C.sha256(String(req.ip)).slice(0, 20);
     S.clients.add(res);
     if (!isOwner) { S.viewers.set(vk, (S.viewers.get(vk) || 0) + 1); sendViewers(s.id); }

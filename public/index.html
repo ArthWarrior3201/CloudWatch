@@ -6,13 +6,13 @@
 <title>CloudWatch</title>
 <meta name="description" content="CloudWatch: free videos, Zaps and live streams.">
 <meta name="theme-color" content="#0f0f12">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/css/app.css">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
 </head>
 <body>
 <header class="top">
   <button class="icon-btn" id="menu-btn" aria-label="Menu"></button>
-  <a href="/" class="logo" aria-label="CloudWatch home"></a>
+  <a href="#/" class="logo" aria-label="CloudWatch home"></a>
   <form class="search" id="search-form" role="search">
     <input type="search" id="search-q" placeholder="Search" aria-label="Search" autocomplete="off">
     <button aria-label="Search"></button>
@@ -23,6 +23,7 @@
 <div class="backdrop" id="backdrop"></div>
 <main id="app"></main>
 <div id="toasts"></div>
-<script type="module" src="/js/app.js"></script>
+<script src="config.js"></script>
+<script type="module" src="js/app.js"></script>
 </body>
 </html>

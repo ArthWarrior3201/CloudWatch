@@ -1,6 +1,6 @@
-import { state, get, post, del } from '../api.js';
+import { state, get, post, del, appUrl } from '../api.js';
 import { html, $, $$, icon, avatar, count, plural, ago, date, relatedItem, spinner, toast, modal, copy, richText, dur, confirmBox } from '../ui.js';
-import { go, requireUser } from '../app.js';
+import { go, requireUser, here } from '../app.js';
 import { subscribeButton, newPlaylist } from './feeds.js';
 
 const set = (n, h) => { n.innerHTML = String(h); };
@@ -121,7 +121,7 @@ export async function watch(ctx) {
   };
   $('#like').onclick = () => react(1);
   $('#dislike').onclick = () => react(-1);
-  $('#share').onclick = () => shareBox(`${location.origin}/watch/${v.id}`, vid);
+  $('#share').onclick = () => shareBox(appUrl(`/watch/${v.id}`), vid);
   $('#later').onclick = async () => {
     if (!requireUser('save videos')) return;
     const r = await post(`/api/videos/${v.id}/watch-later`, { on: !v.watchLater });
@@ -146,7 +146,7 @@ export function shareBox(url, vid) {
   const m = modal(html`<h2>Share</h2><div class="row"><input readonly value="${url}" id="surl"><button class="btn primary" id="scopy">Copy</button></div>
     ${vid ? html`<label class="row small muted" style="margin-top:12px"><input type="checkbox" id="sat"> Start at ${dur(vid.currentTime)}</label>` : ''}
     <div class="actions">${navigator.share ? html`<button class="btn" id="snative">${icon('share')} More options</button>` : ''}<button class="btn ghost" data-close>Close</button></div>`);
-  const val = () => ($('#sat', m.box) && $('#sat', m.box).checked ? `${url}?t=${Math.floor(vid.currentTime)}` : url);
+  const val = () => ($('#sat', m.box) && $('#sat', m.box).checked ? `${url}${url.includes('?') ? '&' : '?'}t=${Math.floor(vid.currentTime)}` : url);
   if ($('#sat', m.box)) $('#sat', m.box).onchange = () => { $('#surl', m.box).value = val(); };
   $('#scopy', m.box).onclick = () => copy(val());
   if ($('#snative', m.box)) $('#snative', m.box).onclick = () => navigator.share({ url: val() }).catch(() => {});
@@ -189,7 +189,7 @@ export function comments(box, v, { onSeek, compact = false } = {}) {
       <select id="csort" style="width:auto;margin-left:16px"><option value="top">Top comments</option><option value="new">Newest first</option></select></div>`}
     ${me ? html`<form class="comment-form" id="cform">${avatar(me, 'md')}<div class="grow"><textarea placeholder="Add a comment…" maxlength="2000" required></textarea>
       <div class="fa hidden"><button type="button" class="btn ghost" data-cancel>Cancel</button><button class="btn primary">Comment</button></div></div></form>`
-    : html`<p class="muted" style="margin:16px 0"><a class="link" href="/login?next=${encodeURIComponent(location.pathname)}">Sign in</a> to comment.</p>`}
+    : html`<p class="muted" style="margin:16px 0"><a class="link" href="/login?next=${encodeURIComponent(here())}">Sign in</a> to comment.</p>`}
     <div id="clist"></div><div class="center"><button class="btn hidden" id="cmore">Show more comments</button></div>`);
   const list = $('#clist', box);
   if (me) formBehaviour($('#cform', box), async (text) => {

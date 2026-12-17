@@ -44,6 +44,7 @@ npm start            # http://localhost:3000
 | `FASTFLARE_TOKEN` | (empty) | Optional FastFlare owner token, for server-side uploads |
 | `CW_MASTER_SECRET` | auto-generated in `data/master.key` | The secret that seals every FastFlare key. **Back it up**: without it, no stored video can be played again. |
 | `CW_DATA_DIR` | `./data` | Holds the SQLite database and `master.key` |
+| `CW_ALLOWED_ORIGINS` | `https://arthwarrior3201.github.io` | Sites whose pages may call this API (comma separated) |
 | `TRUST_PROXY` | (unset) | Set to `1` behind a reverse proxy, so rate limits and view counting see real client IPs |
 
 Browsers only allow the camera and screen capture on **HTTPS** (or `localhost`), so put CloudWatch
@@ -89,26 +90,45 @@ behind HTTPS (for example Caddy or nginx) before going live from other machines.
 - Best in Chrome, Edge and Firefox. iPhone viewers can watch stored videos. For live streams on iPhone, it depends on the video format the broadcaster's browser records in.
 - Live video goes through the FastFlare VM, so its upload speed limits how many people can watch at once.
 
-## Deploying
+## Deploying (GitHub Pages + an API server)
 
-CloudWatch is a Node.js server with a database, so it **can't run on GitHub Pages** (Pages only serves
-static files). Run it on any machine that can run Node 22, for example the same VM as FastFlare:
+CloudWatch is split the same way as TurboShot:
+
+- **The website** (`public/`) is plain files and goes on **GitHub Pages**. The workflow in
+  `.github/workflows/pages.yml` publishes it on every push. Turn it on once: repository
+  **Settings > Pages > Source: GitHub Actions**. It will be at `https://arthwarrior3201.github.io/CloudWatch/`.
+- **The API** (`server/`) keeps the accounts, counts, comments and the sealed FastFlare keys, so it
+  needs a machine that runs Node 22 (TurboShot uses Vercel for this part; CloudWatch doesn't need it).
+  Point the website at it in **`public/config.js`**:
+
+  ```js
+  window.CLOUDWATCH = Object.freeze({ API_BASE: 'https://your-api-address' });
+  ```
+
+  The API only accepts the Pages site (and localhost) by default. Add others with
+  `CW_ALLOWED_ORIGINS=https://a.example,https://b.example`.
+
+Run the API, for example on the FastFlare VM:
 
 ```bash
-git clone <this repo> /opt/cloudwatch && cd /opt/cloudwatch && npm install --omit=dev
+git clone https://github.com/ArthWarrior3201/CloudWatch /opt/cloudwatch && cd /opt/cloudwatch && npm install --omit=dev
 PORT=3000 TRUST_PROXY=1 npm start        # or run it as a systemd service
 ```
 
-Then put HTTPS in front of it. With Caddy (which the FastFlare VM already uses):
+and give it HTTPS (a Pages site can only call an `https://` API). With Caddy, which FastFlare already uses,
+an sslip.io name needs no DNS setup:
 
 ```
-watch.example.com {
+cw.129-225-87-247.sslip.io {
     reverse_proxy localhost:3000
 }
 ```
 
-On first start CloudWatch creates `data/master.key`. Back up the whole `data/` folder (the database
-and the key) together.
+On first start the API creates `data/master.key`. Back up the whole `data/` folder (database and key) together.
+
+Sign-in uses a token saved in the browser and sent as `Authorization: Bearer …` (no cookies, because
+the pages and the API are on different sites). Private videos' media links carry a 12-hour signature.
+Pages use `#/` routes (`…/CloudWatch/#/watch/ID`); `404.html` forwards `…/CloudWatch/watch/ID` there.
 
 ## Project layout
 
@@ -118,5 +138,5 @@ server/live.js       Live streams: start/end, piece cache, chat and viewers (Ser
 server/fastflare.js  FastFlare CDN client
 server/crypto.js     Argon2id + AES-256-GCM key sealing, password hashing
 server/db.js         SQLite schema
-public/              The web app (no build step: plain ES modules)
+public/              The web app for GitHub Pages (no build step: plain ES modules); config.js holds API_BASE
 ```

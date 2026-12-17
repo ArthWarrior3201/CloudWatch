@@ -197,7 +197,7 @@ export async function studio(ctx) {
       try { await del('/api/videos/' + v.id); d.videos = d.videos.filter((x) => x.id !== v.id); toast('Deleted'); draw(); } catch (e) { toast(e.message, true); }
     }));
   };
-  $$('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; history.replaceState({}, '', '/studio?tab=' + tab); draw(); }));
+  $$('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; history.replaceState(null, '', '#/studio?tab=' + tab); draw(); }));
   draw();
 }
 

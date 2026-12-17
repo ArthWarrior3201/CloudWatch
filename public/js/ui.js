@@ -12,10 +12,14 @@ function val(v) {
   return esc(v);
 }
 // html`<b>${userText}</b>` escapes every value; nest html`` results or wrap trusted markup in raw().
+// App links are written as href="/watch/ID" and come out as href="#/watch/ID" (hash routes, so the
+// app runs as plain files on GitHub Pages). Escaped user text can't contain href=", so only our own
+// markup is touched.
+const APP_LINK = /href="\/(?![/]|media\/|api\/)/g;
 export function html(strings, ...values) {
   let out = strings[0];
   for (let i = 0; i < values.length; i++) out += val(values[i]) + strings[i + 1];
-  return new Raw(out);
+  return new Raw(out.replace(APP_LINK, 'href="#/'));
 }
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];

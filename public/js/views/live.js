@@ -1,6 +1,6 @@
-import { state, get, post, patch } from '../api.js';
+import { state, get, post, patch, appUrl, apiUrl, authHeaders, token } from '../api.js';
 import { html, $, $$, icon, avatar, count, plural, ago, since, size, liveCard, emptyState, spinner, toast, el, richText, confirmBox } from '../ui.js';
-import { go, requireUser } from '../app.js';
+import { go, requireUser, here } from '../app.js';
 import { LivePlayer } from '../live-player.js';
 import { subscribeButton } from './feeds.js';
 import { shareBox } from './watch.js';
@@ -119,7 +119,7 @@ export async function watchLive(ctx) {
     const r = await post(`/api/streams/${s.id}/like`, { on: !s.liked });
     s.liked = r.liked; $('#like').classList.toggle('on', r.liked); $('#like span').textContent = count(r.likes);
   };
-  $('#share').onclick = () => shareBox(`${location.origin}/live/${s.id}`);
+  $('#share').onclick = () => shareBox(appUrl(`/live/${s.id}`));
   const es = bindChat(s, {
     viewers: (n) => { const vc = $('#vc'); if (vc) vc.textContent = plural(n, 'watching'); },
     likes: (n) => { $('#like span').textContent = count(n); },
@@ -133,7 +133,7 @@ function chatPanel(s) {
   return html`<aside class="chat"><div class="chead">${icon('comment')} Live chat <span class="grow"></span><span class="muted small" id="cvc"></span></div>
     <div class="msgs" id="msgs"><div class="muted small center" style="margin:auto">Chat messages appear here. Live chat isn't saved with the replay.</div></div>
     ${state.user ? html`<form id="chatf"><input id="chati" maxlength="300" placeholder="Say something…" autocomplete="off" ${s.status !== 'live' ? 'disabled' : ''}><button class="icon-btn" title="Send">${icon('send')}</button></form>`
-    : html`<div style="padding:12px" class="muted small center"><a class="link" href="/login?next=${encodeURIComponent(location.pathname)}">Sign in</a> to chat.</div>`}</aside>`;
+    : html`<div style="padding:12px" class="muted small center"><a class="link" href="/login?next=${encodeURIComponent(here())}">Sign in</a> to chat.</div>`}</aside>`;
 }
 function bindChat(s, on) {
   const box = $('#msgs');
@@ -149,9 +149,9 @@ function bindChat(s, on) {
   box.onclick = async (e) => {
     const b = e.target.closest('.rm'); if (!b) return;
     const id = b.closest('[data-m]').dataset.m;
-    try { await fetch(`/api/streams/${s.id}/chat/${id}`, { method: 'DELETE', headers: { 'x-cw': '1' } }); } catch {}
+    try { await fetch(apiUrl(`/api/streams/${s.id}/chat/${id}`), { method: 'DELETE', headers: authHeaders() }); } catch {}
   };
-  const es = new EventSource(`/api/streams/${s.id}/events`);
+  const es = new EventSource(apiUrl(`/api/streams/${s.id}/events`) + (s.pub ? `?pub=${encodeURIComponent(s.pub)}` : ''));
   es.addEventListener('history', (e) => JSON.parse(e.data).forEach(add));
   es.addEventListener('chat', (e) => add(JSON.parse(e.data)));
   es.addEventListener('chat-remove', (e) => { const n = $(`[data-m="${JSON.parse(e.data).id}"]`, box); if (n) n.remove(); });
@@ -310,17 +310,17 @@ export async function goLive(ctx) {
     const opts = { videoBitsPerSecond: bps, audioBitsPerSecond: 128000, videoKeyFrameIntervalDuration: 1000 };
     if (type) opts.mimeType = type;
     try { rec = new MediaRecorder(media, opts); } catch { delete opts.videoKeyFrameIntervalDuration; rec = new MediaRecorder(media, opts); }
-    L = { ...r.publish, sid: r.stream.id, seq: 0, queue: [], sending: false, bytes: 0, start: Date.now() };
+    L = { ...r.publish, sid: r.stream.id, ownerKey: r.ownerKey, seq: 0, queue: [], sending: false, bytes: 0, start: Date.now() };
     rec.ondataavailable = (e) => { if (L && e.data && e.data.size) { L.queue.push(e.data); pump(); } };
     rec.onerror = () => stopLive('Recording stopped unexpectedly.');
     rec.start(1000);
     $('#badge').className = 'badge live'; $('#badge').textContent = 'LIVE';
     $('#go').classList.add('hidden'); $('#end').classList.remove('hidden');
     $('#src-cam').disabled = $('#src-scr').disabled = $('#q').disabled = true;
-    $('#links').classList.remove('hidden'); $('#lnk').value = `${location.origin}/live/${L.sid}`;
+    $('#links').classList.remove('hidden'); $('#lnk').value = appUrl(`/live/${L.sid}`);
     msg('You are live! Share the link with your viewers.');
     $('#chati').disabled = false;
-    es = bindChat({ id: L.sid, channel: { id: state.user.id }, status: 'live' }, {
+    es = bindChat({ id: L.sid, channel: { id: state.user.id }, status: 'live', pub: L.ownerKey }, {
       viewers: (n) => { $('#s-view').textContent = count(n); },
       likes: (n) => { $('#s-like').textContent = count(n); },
     });
@@ -367,7 +367,7 @@ export async function goLive(ctx) {
     try { if (rec && rec.state !== 'inactive') rec.stop(); } catch {}
     if (cur) {
       clearInterval(cur.beat); clearInterval(cur.tick);
-      fetch(`/api/streams/${cur.sid}/end`, { method: 'POST', headers: { 'x-cw': '1' }, keepalive: true }).catch(() => {});
+      fetch(apiUrl(`/api/streams/${cur.sid}/end`), { method: 'POST', headers: authHeaders(), keepalive: true }).catch(() => {});
       fetch(`${cur.api}/cdn/live/${cur.id}/end`, { method: 'POST', headers: { 'X-FF-Publish': cur.token }, keepalive: true }).catch(() => {});
     }
     if (es) { es.close(); es = null; }

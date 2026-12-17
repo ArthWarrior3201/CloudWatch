@@ -1,4 +1,4 @@
-import { state, post, patch, del, uploadToFastFlare, resizeImage } from '../api.js';
+import { state, post, patch, del, uploadToFastFlare, resizeImage, token } from '../api.js';
 import { html, $, icon, LOGO, avatar, toast, confirmBox } from '../ui.js';
 import { go, topRight, refreshSide } from '../app.js';
 
@@ -93,7 +93,7 @@ export async function settings(ctx) {
   };
   $('#ds').onclick = async () => {
     if (!await confirmBox('Delete your account?', 'This can\'t be undone.', 'Delete everything')) return;
-    try { await del('/api/me', { password: $('#dp').value }); state.user = null; topRight(); refreshSide(); toast('Your account was deleted.'); go('/'); }
+    try { await del('/api/me', { password: $('#dp').value }); token.set(''); state.user = null; topRight(); refreshSide(); toast('Your account was deleted.'); go('/'); }
     catch (e) { $('#dm').textContent = e.message; }
   };
 }

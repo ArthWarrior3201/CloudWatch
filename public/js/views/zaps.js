@@ -1,4 +1,4 @@
-import { state, get, post } from '../api.js';
+import { state, get, post, appUrl } from '../api.js';
 import { html, $, $$, icon, avatar, count, plural, emptyState, spinner, toast, el } from '../ui.js';
 import { requireUser } from '../app.js';
 import { comments, shareBox } from './watch.js';
@@ -61,7 +61,7 @@ export async function feed(ctx) {
     v.muted = muted; v.currentTime = 0;
     v.play().catch(() => { muted = true; v.muted = true; syncMute(); v.play().catch(() => {}); });
     syncMute();
-    history.replaceState({}, '', '/zaps/' + id);
+    history.replaceState(null, '', '#/zaps/' + id);
     document.title = z.title + ' - CloudWatch';
     if (ids.length - i <= 3) load();
   }
@@ -116,7 +116,7 @@ export async function feed(ctx) {
     };
     $('[data-like]', node).onclick = () => react(1);
     $('[data-dislike]', node).onclick = () => react(-1);
-    $('[data-share]', node).onclick = () => shareBox(`${location.origin}/zaps/${z.id}`);
+    $('[data-share]', node).onclick = () => shareBox(appUrl(`/zaps/${z.id}`));
     $('[data-comments]', node).onclick = () => openComments(z);
     subscribeButton($('[data-sub]', node), { ...z.channel, subscribed: z.subscribed });
   }

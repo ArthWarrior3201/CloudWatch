@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CloudWatch</title>
+<script>
+  // GitHub Pages shows this page for addresses that aren't files, like /CloudWatch/watch/ID.
+  // CloudWatch's pages use #/ routes, so send the visitor to /CloudWatch/#/watch/ID.
+  (function () {
+    var parts = location.pathname.split('/');
+    var base = /\.github\.io$/.test(location.hostname) && parts[1] ? '/' + parts[1] + '/' : '/';
+    var rest = location.pathname.slice(base.length);
+    location.replace(base + (rest ? '#/' + rest + location.search : location.search) + location.hash);
+  })();
+</script>
