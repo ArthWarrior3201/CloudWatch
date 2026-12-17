@@ -92,13 +92,17 @@ export async function channel(ctx) {
       </div>
     </div>
     ${c.live ? html`<a href="/live/${c.live.id}" class="card row" style="margin-bottom:18px;border-color:var(--live)"><span class="badge live">LIVE</span><b class="grow ellipsis">${c.live.title}</b><span class="muted">${plural(c.live.viewers, 'watching')}</span></a>` : ''}
-    <div class="tabs">${[['videos', 'Videos'], ['zaps', 'Zaps'], ['playlists', 'Playlists'], ['about', 'About']].map(([k, l]) => html`<a href="/@${c.handle}${k === 'videos' ? '' : '/' + k}" class="${tab === k ? 'on' : ''}">${l}</a>`)}</div>
+    <div class="tabs">${[['videos', 'Videos'], ['zaps', 'Zaps'], ['live', 'Live'], ['playlists', 'Playlists'], ['about', 'About']].map(([k, l]) => html`<a href="/@${c.handle}${k === 'videos' ? '' : '/' + k}" class="${tab === k ? 'on' : ''}">${l}</a>`)}</div>
     <div id="tab"></div>`);
   if (!c.mine) subscribeButton($('#sub'), c, (n) => set($('#subn'), plural(n, 'subscriber')));
   const box = $('#tab');
   if (tab === 'about') {
     set(box, html`<div class="card" style="max-width:760px"><h2 style="margin-bottom:10px">About</h2>${c.bio ? html`<p class="pre">${richText(c.bio)}</p>` : html`<p class="muted">This channel has no description yet.</p>`}
       <hr style="border:0;border-top:1px solid var(--line);margin:16px 0"><p class="muted">Joined ${date(c.joined)}<br>${plural(c.totalViews, 'view')}<br>${plural(c.subscribers, 'subscriber')}</p></div>`);
+  } else if (tab === 'live') {
+    const { streams } = await get(`/api/channels/${c.handle}/streams`);
+    set(box, streams.length ? html`<p class="muted" style="margin-bottom:16px">Live streams stay watchable as replays for 30 days.</p><div class="grid">${streams.map(liveCard)}</div>`
+      : emptyState('live', 'No live streams', c.mine ? 'Go live and your stream shows up here, with its replay for 30 days.' : 'This channel has no live streams or replays right now.', c.mine ? html`<a class="btn live" href="/golive">Go live</a>` : ''));
   } else if (tab === 'playlists') {
     const { playlists } = await get(`/api/channels/${c.handle}/playlists`);
     set(box, playlists.length ? html`<div class="grid">${playlists.map(playlistCard)}</div>` : emptyState('playlist', 'No playlists', c.mine ? 'Save videos to a playlist from any watch page.' : 'This channel has no public playlists.'));

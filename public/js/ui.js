@@ -160,10 +160,10 @@ export function zapCard(v) {
 export function liveCard(s) {
   return html`<div class="vcard live-tile">
     <a href="/live/${s.id}" class="thumb">${s.channel.avatar ? html`<img src="${s.channel.avatar}" alt="" style="filter:blur(18px) brightness(.55);transform:scale(1.2)">` : html`<span class="big">LIVE</span>`}
-      <span class="tl badge live">LIVE</span><span class="dur">${plural(s.viewers, 'watching')}</span></a>
+      ${s.status === 'live' ? html`<span class="tl badge live">LIVE</span><span class="dur">${plural(s.viewers, 'watching')}</span>` : html`<span class="tl badge">REPLAY</span><span class="dur">${s.endedAt ? dur((s.endedAt - s.startedAt) / 1000) : ''}</span>`}</a>
     <div class="vmeta"><a href="/@${s.channel.handle}">${avatar(s.channel, 'md')}</a>
       <div class="grow"><a href="/live/${s.id}"><h3 class="clamp2">${s.title}</h3></a>
-        <div class="sub"><a href="/@${s.channel.handle}">${s.channel.name}</a><br>Started ${ago(s.startedAt)}</div></div></div>
+        <div class="sub"><a href="/@${s.channel.handle}">${s.channel.name}</a><br>${s.status === 'live' ? 'Started' : 'Streamed'} ${ago(s.startedAt)}</div></div></div>
   </div>`;
 }
 export function emptyState(ic, title, text, action = '') {

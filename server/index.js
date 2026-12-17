@@ -117,6 +117,8 @@ function streamOut(s, viewersNow) {
   return {
     id: s.id, title: s.title, description: s.description, category: s.category, status: s.status,
     startedAt: s.started_at, endedAt: s.ended_at, likes: s.likes, peakViewers: s.peak_viewers,
+    // FastFlare keeps a stream's recording for 30 days after it ends.
+    replay: s.status === 'live' || (!!s.ended_at && now() - s.ended_at < 30 * 86400e3),
     viewers: viewersNow != null ? viewersNow : live.viewerCount(s.id),
     channel: { id: s.user_id, handle: s.handle, name: s.display_name, avatar: s.avatar_asset ? `/media/avatar/${s.user_id}?v=${s.avatar_asset}` : null },
   };
@@ -478,6 +480,13 @@ app.get('/api/channels/:handle/playlists', (req, res, next) => {
   const mine = req.user && req.user.id === u.id;
   const rows = all(`SELECT p.*, (SELECT COUNT(*) FROM playlist_items i WHERE i.playlist_id = p.id) n FROM playlists p WHERE p.user_id = ? ${mine ? '' : "AND p.visibility = 'public'"} ORDER BY p.created_at DESC`, u.id);
   res.json({ playlists: rows.map((p) => playlistOut(p)) });
+});
+app.get('/api/channels/:handle/streams', (req, res, next) => {
+  const u = one('SELECT * FROM users WHERE handle = ?', req.params.handle.replace(/^@/, ''));
+  if (!u) return next(new HttpError(404, 'not_found'));
+  const rows = all(`SELECT s.*, u.handle, u.display_name, u.avatar_asset FROM streams s JOIN users u ON u.id = s.user_id
+    WHERE s.user_id = ? AND (s.status = 'live' OR s.ended_at > ?) ORDER BY s.started_at DESC LIMIT 60`, u.id, now() - 30 * 86400e3);
+  res.json({ streams: rows.map((s) => streamOut(s)) });
 });
 app.post('/api/channels/:id/subscribe', auth, (req, res, next) => {
   const c = one('SELECT id FROM users WHERE id = ?', req.params.id);

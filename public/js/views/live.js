@@ -7,9 +7,10 @@ import { shareBox } from './watch.js';
 
 const set = (n, h) => { n.innerHTML = String(h); };
 const LIMITS = html`<div class="notice"><b>Good to know about live streams</b><ul>
-  <li>Live streams only keep about the last 90 seconds and aren't recorded.</li>
+  <li>Viewers can rewind to the start while you're live. When the stream ends it stays watchable as a replay for 30 days, then it's gone. Live chat isn't kept.</li>
   <li>Best in Chrome, Edge and Firefox. iPhone viewers can watch stored videos. For live streams on iPhone, it depends on the video format the broadcaster's browser records in.</li>
   <li>Live video goes through the FastFlare VM, so its upload speed limits how many people can watch at once.</li></ul></div>`;
+const clock = (t) => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
 
 // ---------------------------------------------------------------------------------------------
 export async function directory(ctx) {
@@ -27,7 +28,7 @@ export async function directory(ctx) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Watching a live stream
+// Watching a live stream (rewindable) or its replay
 // ---------------------------------------------------------------------------------------------
 export async function watchLive(ctx) {
   const id = ctx.params[0];
@@ -35,58 +36,83 @@ export async function watchLive(ctx) {
   const { stream: s } = await get('/api/streams/' + id);
   if (!ctx.alive()) return;
   ctx.title(s.title);
+  const isLive = s.status === 'live';
   set(ctx.app, html`<div class="live-layout">
     <div>
       <div class="player-box" id="pbox"><video id="lv" playsinline></video><div class="overlay" id="ov"><div class="spinner"></div></div></div>
       <div class="row" style="margin-top:10px">
-        <button class="btn sm live" id="edge" title="Jump to live">LIVE</button>
         <button class="icon-btn" id="pp">${icon('pause')}</button>
+        <input type="range" id="seek" min="0" max="0" step="0.1" value="0" class="grow" aria-label="Seek">
+        <span class="muted small" id="tm" style="white-space:nowrap">0:00</span>
+        <button class="btn sm ${isLive ? 'live' : ''}" id="edge" title="Jump to live">${isLive ? 'LIVE' : 'REPLAY'}</button>
         <button class="icon-btn" id="mute">${icon('vol')}</button>
-        <input type="range" id="vol" min="0" max="1" step="0.05" value="1" style="width:100px">
-        <span class="muted small grow" id="lat"></span>
+        <input type="range" id="vol" min="0" max="1" step="0.05" value="1" style="width:80px" class="hide-sm">
         <button class="icon-btn" id="fs" title="Full screen">${icon('full')}</button>
       </div>
       <h1 style="font-size:20px;margin:10px 0" id="ltitle">${s.title}</h1>
       <div class="owner-bar">
         <div class="who"><a href="/@${s.channel.handle}">${avatar(s.channel, 'md')}</a><div><a href="/@${s.channel.handle}"><b>${s.channel.name}</b></a><span class="muted small" id="subn">${plural(s.channel.subscribers, 'subscriber')}</span></div>
-          ${s.mine ? html`<a class="btn" href="/golive">Stream controls</a>` : html`<button class="btn ${s.subscribed ? '' : 'white'}" id="sub" style="margin-left:12px">${s.subscribed ? 'Subscribed' : 'Subscribe'}</button>`}</div>
+          ${s.mine ? (isLive ? html`<a class="btn" href="/golive">Stream controls</a>` : '') : html`<button class="btn ${s.subscribed ? '' : 'white'}" id="sub" style="margin-left:12px">${s.subscribed ? 'Subscribed' : 'Subscribe'}</button>`}</div>
         <div class="acts"><button class="btn ${s.liked ? 'active on' : ''}" id="like">${icon('like')} <span>${count(s.likes)}</span></button><button class="btn" id="share">${icon('share')} Share</button></div>
       </div>
-      <div class="desc open"><b><span id="vc">${plural(s.viewers, 'watching')}</span> now · ${s.status === 'live' ? 'Started ' + ago(s.startedAt) : 'Ended'}</b> <span class="muted">· ${s.category}</span>
+      <div class="desc open"><b id="dhead">${isLive ? html`<span id="vc">${plural(s.viewers, 'watching')}</span> now · Started ${ago(s.startedAt)}` : html`Streamed ${ago(s.startedAt)} · peak ${plural(s.peakViewers, 'viewer')}`}</b> <span class="muted">· ${s.category}</span>
         <div class="body pre" id="ldesc">${s.description ? richText(s.description) : html`<span class="muted">No description.</span>`}</div></div>
       <div style="margin-top:16px">${LIMITS}</div>
     </div>
     ${chatPanel(s)}
   </div>`);
   const vid = $('#lv'), ov = $('#ov');
-  const ended = () => {
-    ov.className = 'overlay';
-    set(ov, html`<div><h2>This live stream has ended</h2><p class="muted">Live streams aren't recorded.</p><a class="btn" href="/@${s.channel.handle}" style="pointer-events:auto">Visit ${s.channel.name}</a></div>`);
-    $('#edge').classList.remove('live'); $('#edge').textContent = 'ENDED';
+  const showMsg = (h) => { ov.className = 'overlay'; set(ov, h); };
+  const toReplay = () => {
+    const e = $('#edge'); if (!e) return;
+    e.classList.remove('live'); e.textContent = 'REPLAY'; e.title = 'This stream has ended; you are watching the replay';
+    const d = $('#dhead'); if (d) set(d, html`Streamed ${ago(s.startedAt)} · this is a replay`);
+    const i = $('#chati'); if (i) { i.disabled = true; i.placeholder = 'The stream has ended'; }
   };
-  if (s.status !== 'live') ended();
+  if (!isLive) toReplay();
   let player = null;
-  if (s.status === 'live') {
+  if (!s.replay) {
+    showMsg(html`<div><h2>This replay has expired</h2><p class="muted">Live recordings are kept for 30 days.</p><a class="btn" href="/@${s.channel.handle}" style="pointer-events:auto">Visit ${s.channel.name}</a></div>`);
+  } else {
     player = new LivePlayer(vid, s.id, {
-      onStatus: (t) => { if (t) { ov.className = 'overlay'; set(ov, html`<div>${t}</div>`); } else { ov.className = 'overlay hidden'; } },
-      onEnded: ended,
+      onStatus: (t) => { if (t) showMsg(html`<div>${t}</div>`); else ov.className = 'overlay hidden'; },
+      onEnded: () => toReplay(),
       onNeedClick: (need) => {
         if (!need) return;
-        ov.className = 'overlay'; set(ov, html`<div class="tap">${icon('mute')} Tap to unmute</div>`);
+        showMsg(html`<div class="tap">${icon('mute')} Tap to unmute</div>`);
         $('.tap', ov).onclick = () => { vid.muted = false; ov.className = 'overlay hidden'; syncMute(); };
         syncMute();
       },
     });
-    player.start().catch((e) => { ov.className = 'overlay'; set(ov, html`<div><b>Can't play this stream</b><div class="muted small">${e.message}</div></div>`); });
+    player.start().catch((e) => showMsg(html`<div><b>Can't play this stream</b><div class="muted small">${e.message}</div></div>`));
   }
   const syncMute = () => set($('#mute'), icon(vid.muted || vid.volume === 0 ? 'mute' : 'vol'));
-  $('#edge').onclick = () => { if (player) { player.userPaused = false; vid.play().catch(() => {}); player.edge(true); } };
-  $('#pp').onclick = () => { if (!player) return; if (vid.paused) { player.userPaused = false; vid.play(); player.edge(true); } else { player.userPaused = true; vid.pause(); } };
+  $('#edge').onclick = () => { if (player && !player.ended) player.goLive(); };
+  $('#pp').onclick = () => { if (!player) return; if (vid.paused) { player.userPaused = false; vid.play().catch(() => {}); } else { player.userPaused = true; vid.pause(); } };
   vid.onplay = () => set($('#pp'), icon('pause')); vid.onpause = () => set($('#pp'), icon('play'));
   $('#mute').onclick = () => { vid.muted = !vid.muted; syncMute(); };
   $('#vol').oninput = (e) => { vid.volume = Number(e.target.value); vid.muted = false; syncMute(); };
   $('#fs').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $('#pbox').requestFullscreen().catch(() => {}));
-  const lat = setInterval(() => { if (player && !player.stopped) $('#lat').textContent = vid.paused ? 'Paused' : `${player.latency().toFixed(1)} s behind live`; }, 1000);
+  const seek = $('#seek'); let dragging = false;
+  seek.oninput = () => { dragging = true; $('#tm').textContent = `${clock(+seek.value)} / ${clock(player ? player.length() : 0)}`; };
+  seek.onchange = () => { dragging = false; if (player && player.info) player.seek(+seek.value); };
+  const ui = setInterval(() => {
+    if (!player || !player.info || player.stopped) return;
+    const len = player.length();
+    seek.max = String(len);
+    if (!dragging) { seek.value = String(vid.currentTime); $('#tm').textContent = `${clock(vid.currentTime)} / ${clock(len)}`; }
+    if (!player.ended) $('#edge').classList.toggle('live', player.atEdge());
+  }, 250);
+  const keys = (e) => {
+    if (!player || e.target.closest('input, textarea, select')) return;
+    const k = e.key.toLowerCase();
+    if (k === 'k' || k === ' ') { e.preventDefault(); $('#pp').click(); }
+    else if (k === 'j' || k === 'arrowleft') player.seek(vid.currentTime - (k === 'j' ? 10 : 5));
+    else if (k === 'l' || k === 'arrowright') player.seek(vid.currentTime + (k === 'l' ? 10 : 5));
+    else if (k === 'm') $('#mute').click();
+    else if (k === 'f') $('#fs').click();
+  };
+  document.addEventListener('keydown', keys);
   if (!s.mine) subscribeButton($('#sub'), { ...s.channel, subscribed: s.subscribed }, (n) => set($('#subn'), plural(n, 'subscriber')));
   $('#like').onclick = async () => {
     if (!requireUser('like streams')) return;
@@ -95,16 +121,17 @@ export async function watchLive(ctx) {
   };
   $('#share').onclick = () => shareBox(`${location.origin}/live/${s.id}`);
   const es = bindChat(s, {
-    viewers: (n) => { $('#vc').textContent = plural(n, 'watching'); },
+    viewers: (n) => { const vc = $('#vc'); if (vc) vc.textContent = plural(n, 'watching'); },
     likes: (n) => { $('#like span').textContent = count(n); },
     meta: (m) => { $('#ltitle').textContent = m.title; set($('#ldesc'), m.description ? richText(m.description) : ''); },
+    ended: () => toReplay(),
   });
-  ctx.onLeave(() => { clearInterval(lat); es.close(); if (player) player.stop(); });
+  ctx.onLeave(() => { clearInterval(ui); document.removeEventListener('keydown', keys); es.close(); if (player) player.stop(); });
 }
 
 function chatPanel(s) {
   return html`<aside class="chat"><div class="chead">${icon('comment')} Live chat <span class="grow"></span><span class="muted small" id="cvc"></span></div>
-    <div class="msgs" id="msgs"><div class="muted small center" style="margin:auto">Chat messages appear here. They disappear when the stream ends.</div></div>
+    <div class="msgs" id="msgs"><div class="muted small center" style="margin:auto">Chat messages appear here. Live chat isn't saved with the replay.</div></div>
     ${state.user ? html`<form id="chatf"><input id="chati" maxlength="300" placeholder="Say something…" autocomplete="off" ${s.status !== 'live' ? 'disabled' : ''}><button class="icon-btn" title="Send">${icon('send')}</button></form>`
     : html`<div style="padding:12px" class="muted small center"><a class="link" href="/login?next=${encodeURIComponent(location.pathname)}">Sign in</a> to chat.</div>`}</aside>`;
 }
@@ -349,7 +376,7 @@ export async function goLive(ctx) {
     $('#end').classList.add('hidden'); $('#go').classList.remove('hidden'); $('#go').disabled = !media;
     $('#src-cam').disabled = $('#src-scr').disabled = $('#q').disabled = false;
     $('#chati').disabled = true;
-    msg(text || 'Your stream has ended. Live streams aren\'t recorded.', !!text);
+    msg(text || 'Your stream has ended. Its replay stays watchable at the same link for 30 days.', !!text);
   }
   $('#end').onclick = async () => { if (await confirmBox('End your stream?', 'Viewers will see that the stream has ended.', 'End stream')) stopLive(); };
   $('#lcopy').onclick = () => navigator.clipboard.writeText($('#lnk').value).then(() => toast('Link copied'));

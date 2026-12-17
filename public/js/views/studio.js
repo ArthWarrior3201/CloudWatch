@@ -179,8 +179,8 @@ export async function studio(ctx) {
     const box = $('#tabc');
     if (tab === 'live') {
       set(box, d.streams.length ? html`<table class="studio"><tr><th>Stream</th><th>Status</th><th>Started</th><th>Peak viewers</th><th>Likes</th></tr>
-        ${d.streams.map((s) => html`<tr><td><a href="/live/${s.id}"><b>${s.title}</b></a></td><td>${s.status === 'live' ? html`<span class="badge live">LIVE</span>` : 'Ended'}</td><td>${date(s.startedAt)}<div class="muted small">${s.endedAt ? 'for ' + dur((s.endedAt - s.startedAt) / 1000) : ''}</div></td><td>${s.peakViewers}</td><td>${s.likes}</td></tr>`)}</table>`
-        : emptyState('live', 'No streams yet', 'Live streams aren\'t recorded, but their stats show up here.', html`<a class="btn live" href="/golive">Go live</a>`));
+        ${d.streams.map((s) => html`<tr><td><a href="/live/${s.id}"><b>${s.title}</b></a><div class="muted small">${s.status === 'live' ? '' : s.replay ? 'Replay available' : 'Replay expired'}</div></td><td>${s.status === 'live' ? html`<span class="badge live">LIVE</span>` : 'Ended'}</td><td>${date(s.startedAt)}<div class="muted small">${s.endedAt ? 'for ' + dur((s.endedAt - s.startedAt) / 1000) : ''}</div></td><td>${s.peakViewers}</td><td>${s.likes}</td></tr>`)}</table>`
+        : emptyState('live', 'No streams yet', 'Your streams and their replays (kept 30 days) show up here.', html`<a class="btn live" href="/golive">Go live</a>`));
       return;
     }
     const list = d.videos.filter((v) => v.kind === tab);

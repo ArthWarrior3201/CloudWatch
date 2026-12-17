@@ -16,7 +16,8 @@ file stored encrypted on **FastFlare CDN**. Accounts are free and need no email.
   automatically.
 - **Live**: go live from your camera or your screen. Screen shares can mix in your microphone, and
   you can pick the camera, microphone and quality. Includes live chat, a live viewer count, likes,
-  "jump to live", a latency readout, notifications to subscribers, and the stream's peak viewers in Studio.
+  a seek bar to rewind to the start while live, a LIVE button to come back, notifications to subscribers,
+  **replays for 30 days** after a stream ends (channel "Live" tab), and peak viewers in Studio.
 - **Channels**: banner, picture, description, and tabs for Videos, Zaps, Playlists and About, sorted
   by latest, popular or oldest.
 - **Counts**: views (one per viewer every 6 hours, counted after 10 s of watching or 3 s for a Zap), likes and
@@ -74,15 +75,40 @@ behind HTTPS (for example Caddy or nginx) before going live from other machines.
   publish token sealed. The broadcaster's browser records one-second pieces (MediaRecorder, H.264 MP4
   where supported, otherwise WebM) and sends them in order straight to FastFlare.
 - Viewers get the pieces from CloudWatch, which fetches each piece from FastFlare **once**, keeps it in
-  memory for about 100 s, and serves it to every viewer. Playback uses Media Source Extensions and joins
-  near the live edge.
+  memory for about 100 s (256 MB at most), and serves it to every viewer. Playback uses Media Source
+  Extensions: it joins at the live edge, and seeking reloads from the piece at that time (FastFlare
+  reports when each piece arrived).
+- FastFlare keeps every piece, so the stream is rewindable while live and stays watchable as a replay at
+  the same `/live/ID` link for 30 days after it ends. Live chat is not kept.
 - If the broadcaster closes the page or stops sending its 10-second heartbeat, the stream ends after 30 s.
+  Restarting CloudWatch doesn't end streams.
 
 ### Limits to know
 
-- Live streams only keep about the last 90 seconds and aren't recorded.
+- Live streams can be rewound while live and are kept as replays for 30 days, then deleted by FastFlare.
 - Best in Chrome, Edge and Firefox. iPhone viewers can watch stored videos. For live streams on iPhone, it depends on the video format the broadcaster's browser records in.
 - Live video goes through the FastFlare VM, so its upload speed limits how many people can watch at once.
+
+## Deploying
+
+CloudWatch is a Node.js server with a database, so it **can't run on GitHub Pages** (Pages only serves
+static files). Run it on any machine that can run Node 22, for example the same VM as FastFlare:
+
+```bash
+git clone <this repo> /opt/cloudwatch && cd /opt/cloudwatch && npm install --omit=dev
+PORT=3000 TRUST_PROXY=1 npm start        # or run it as a systemd service
+```
+
+Then put HTTPS in front of it. With Caddy (which the FastFlare VM already uses):
+
+```
+watch.example.com {
+    reverse_proxy localhost:3000
+}
+```
+
+On first start CloudWatch creates `data/master.key`. Back up the whole `data/` folder (the database
+and the key) together.
 
 ## Project layout
 

@@ -6,12 +6,17 @@
 //   FastFlare, so its upload doesn't pass through CloudWatch twice.
 // Viewers: ask CloudWatch for piece N. CloudWatch fetches each piece from FastFlare once, keeps it in
 //   memory for ~100 s, and hands the same bytes to every viewer, so FastFlare's VM sends each piece
-//   to CloudWatch once instead of once per viewer. Nothing is recorded: pieces fall out of memory.
+//   to CloudWatch once instead of once per viewer.
+// Recordings: FastFlare keeps every piece of a stream for 30 days, so viewers can rewind to the start
+//   while it's live, and the stream stays watchable as a replay (same pieces) after it ends.
 // Chat, viewer counts, likes and "stream ended" go to everyone over Server-Sent Events.
 
 const state = new Map(); // stream id -> { key, ffId, viewers: Map(viewerKey -> connections), clients: Set(res), chat: [], info, infoAt, infoP, segs: Map, inflight: Map }
 let ctx = null;
 const SEG_KEEP_MS = 100 * 1000;
+const SEG_CACHE_MAX = 256 * 1024 * 1024; // all streams together
+const RECORDING_MS = 30 * 24 * 3600 * 1000; // how long FastFlare keeps live recordings
+let segBytes = 0;
 const BEAT_TIMEOUT_MS = 30 * 1000;
 
 function st(id) {
@@ -43,17 +48,15 @@ async function endStream(id) {
   ctx.run("UPDATE streams SET status = 'ended', ended_at = ? WHERE id = ?", Date.now(), id);
   broadcast(id, 'ended', {});
   try { ctx.FF.liveEnd(row.ff_id, await ctx.C.openKey(row.sealed_publish)); } catch {}
-  // Keep the pieces briefly so viewers a few seconds behind can finish, then forget everything.
-  setTimeout(() => {
-    const s = state.get(id);
-    if (s) { for (const res of s.clients) res.end(); state.delete(id); }
-  }, SEG_KEEP_MS);
+  const s = state.get(id);
+  if (s) { s.info = null; for (const res of s.clients) res.end(); s.clients.clear(); s.viewers.clear(); s.chat = []; }
 }
 
 // FastFlare's view of the stream (mime type, newest piece), shared by all viewers for half a second.
 async function ffInfo(row) {
   const s = await streamKey(row);
-  if (s.info && Date.now() - s.infoAt < 500) return s.info;
+  // A finished stream never changes, so its info is kept; a live one is shared for half a second.
+  if (s.info && (s.info.ended || Date.now() - s.infoAt < 500)) return s.info;
   if (!s.infoP) {
     s.infoP = ctx.FF.liveInfo(s.ffId, s.key).then((i) => { s.info = i; s.infoAt = Date.now(); return i; }).finally(() => { s.infoP = null; });
   }
@@ -72,7 +75,7 @@ async function segment(row, seq) {
     const r = await ctx.FF.liveSegment(s.ffId, seq, s.key);
     if (r.status === 200) {
       const seg = { status: 200, buf: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type') || 'application/octet-stream', at: Date.now() };
-      s.segs.set(seq, seg);
+      s.segs.set(seq, seg); segBytes += seg.buf.length;
       s.notYet.delete(seq);
       return seg;
     }
@@ -87,9 +90,18 @@ async function segment(row, seq) {
 setInterval(() => {
   const t = Date.now();
   for (const s of state.values()) {
-    for (const [k, v] of s.segs) if (t - v.at > SEG_KEEP_MS) s.segs.delete(k);
+    for (const [k, v] of s.segs) if (t - v.at > SEG_KEEP_MS) { s.segs.delete(k); segBytes -= v.buf.length; }
     for (const [k, v] of s.notYet) if (t - v > 5000) s.notYet.delete(k);
   }
+  // Over the memory budget: drop the oldest pieces first.
+  if (segBytes > SEG_CACHE_MAX) {
+    const all = [];
+    for (const s of state.values()) for (const [k, v] of s.segs) all.push([v.at, s, k, v.buf.length]);
+    all.sort((a, b) => a[0] - b[0]);
+    for (const [, s, k, n] of all) { if (segBytes <= SEG_CACHE_MAX * 0.8) break; s.segs.delete(k); segBytes -= n; }
+  }
+  // Forget idle replays.
+  for (const [id, s] of state) if (!s.clients.size && !s.segs.size && !s.inflight.size && s.info && s.info.ended && t - s.infoAt > 600000) state.delete(id);
   if (!ctx) return;
   for (const r of ctx.all("SELECT id FROM streams WHERE status = 'live' AND last_beat < ?", t - BEAT_TIMEOUT_MS)) endStream(r.id);
 }, 5000).unref();
@@ -100,8 +112,10 @@ function mount(app, c) {
   const SCOLS = 's.*, u.handle, u.display_name, u.avatar_asset';
   const getStream = (id) => one(`SELECT ${SCOLS} FROM streams s JOIN users u ON u.id = s.user_id WHERE s.id = ?`, String(id));
 
-  // Streams left "live" by a server restart have lost their viewers' state; end them.
-  for (const r of all("SELECT id FROM streams WHERE status = 'live'")) endStream(r.id);
+  // Streams left "live" across a restart keep going: the broadcaster's heartbeat continues, and if it
+  // doesn't, the sweeper above ends them after 30 s. Give them a fresh 30 s to check in.
+  run("UPDATE streams SET last_beat = ? WHERE status = 'live'", Date.now());
+  const playable = (s) => s && (s.status === 'live' || (s.ended_at && Date.now() - s.ended_at < RECORDING_MS));
 
   app.post('/api/streams', auth, rate('golive', 20, 3600e3), wrap(async (req, res) => {
     const title = str(req.body.title, 100);
@@ -161,13 +175,13 @@ function mount(app, c) {
   app.get('/api/streams/:id/state', wrap(async (req, res) => {
     const s = getStream(req.params.id);
     if (!s) throw new HttpError(404, 'not_found');
-    if (s.status !== 'live' && !state.has(s.id)) return res.json({ ended: true });
+    if (!playable(s)) return res.json({ ended: true, gone: true });
     try {
       const i = await ffInfo(s);
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ mime: i.mime, first: i.first, last: i.last, ended: i.ended || s.status !== 'live' });
+      res.json({ mime: i.mime, first: i.first, last: i.last, times: i.times || [], ended: !!i.ended || s.status !== 'live' });
     } catch (e) {
-      if (e.status === 404) { endStream(s.id); return res.json({ ended: true }); }
+      if (e.status === 404) { endStream(s.id); return res.json({ ended: true, gone: true }); }
       throw new HttpError(502, 'fastflare_unavailable', 'The video server is not answering.');
     }
   }));
@@ -176,7 +190,7 @@ function mount(app, c) {
     const seq = parseInt(req.params.seq, 10);
     if (!(seq >= 0)) throw bad('bad_seq');
     const s = getStream(req.params.id);
-    if (!s || (s.status !== 'live' && !state.has(s.id))) return res.status(404).json({ error: 'ended' });
+    if (!playable(s)) return res.status(404).json({ error: 'gone' });
     const seg = await segment(s, seq);
     res.setHeader('Cache-Control', 'no-store');
     if (seg.status === 200) { res.setHeader('Content-Type', seg.type); return res.end(seg.buf); }
