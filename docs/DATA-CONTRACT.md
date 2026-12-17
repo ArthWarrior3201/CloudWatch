@@ -83,3 +83,46 @@ Until then, keys are stored with the video record and given only to people allow
 4. Are there atomic counters or unique constraints?
 5. Is there a live update channel for chat and viewer counts?
 6. Size and rate limits per record, per user and per day.
+
+## 8. FastFlare Data as published (data.html), checked against this list
+
+What it offers: a **store** with a **secret key** (full control, must stay on a server) and a **public
+key** (safe in a web page). Values (`kv`, ≤1 MB, the secret key writes them), lists (newest first, ≤16 KB items),
+counters and sets. Each store holds 50 MB at most, and public writes are limited to 120 a minute per network.
+
+What a web page can do with only the **public key**:
+
+| Need | Public key can? |
+|---|---|
+| Read anything (profiles, videos, comments, counts) | ✅ |
+| Add a comment, chat message or any list item | ✅ but the author name is whatever the page sends: **anyone can post as anyone** |
+| Like, subscribe (sets: one per member) | ✅ but the member id is whatever the page sends: **anyone can subscribe or unsubscribe anyone**, or add 1,000 fake members |
+| Count a view | ✅ but only by ±1, with no once-per-viewer rule: **views and likes can be inflated or lowered** by repeating the call |
+| Create or edit a profile or a video record (`kv`) | ❌ secret key only |
+| Delete your own comment or video | ❌ secret key only (moderation) |
+| List your subscriptions or a channel's subscribers | ❌ (`?list=1` is secret key only) |
+| Sign-in / accounts | ❌ not part of Data |
+
+So a CloudWatch made of GitHub Pages plus the public key alone would have **no real accounts**:
+nothing can stop one person from posting, liking or subscribing as another, and nobody could edit or delete what they posted.
+
+### What would make it work with no CloudWatch server: additions to FastFlare Data
+
+1. **Accounts in the store**: `POST /data/ID/auth/signup {handle, password}` and `/auth/login` return a **user
+   token** (Argon2id passwords, unique case-insensitive handles, no email).
+2. **Writes with a user token carry the user's id, stamped by the server:** list items get `"by": "<uid>"`, which the
+   page can't fake. Set writes can only add or remove the caller's own id. `kv` writes are allowed only under that user's
+   own names (e.g. `u/<uid>/…`, or a name the user created first: "first writer owns it").
+3. **Delete your own** list items and values with your user token.
+4. **Count once**: `POST /count/NAME {"by":1,"once":"6h"}` counts at most once per user (or network) per period,
+   for views. Likes and subscribers can stay as sets, once item 2 is in place.
+5. **Read values in bulk**: `GET /kv?prefix=videos/&values=1&limit=50`, so a feed is one request instead of 50.
+6. **Wait for new list items**: `GET /list/NAME?after=ITEM&wait=25` (long-poll) for live chat.
+7. **More room**: 50 MB per store fits about 2,000 to 5,000 videos' details, comments included. Thumbnails, avatars and
+   banners would stay on the CDN, which handles them already.
+
+### Or: a small CloudWatch server that holds the secret key
+
+The website stays on GitHub Pages. A small CloudWatch API, running on the FastFlare VM itself, keeps the secret key,
+checks sign-in and ownership, and stores **everything in FastFlare Data** instead of its own database. This works
+with FastFlare Data exactly as it is today.
