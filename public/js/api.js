@@ -37,7 +37,11 @@ export async function api(method, url, body) {
   // FastFlare Data mode: no CloudWatch server; calls are answered by the adapter.
   if (BACKEND === 'fastflare-data') {
     const { handle } = await import('./backends/fastflare-data.js');
-    try { return absolutize(await handle(method, url, body, FF_API)); }
+    try {
+      const j = (await handle(method, url, body, FF_API)) || {};
+      if (j.token) { token.set(j.token); delete j.token; }
+      return absolutize(j);
+    }
     catch (e) { throw new ApiError(e.status || 0, e.code, e.message); }
   }
   const opt = { method, headers: authHeaders(), credentials: 'omit', cache: 'no-store' };

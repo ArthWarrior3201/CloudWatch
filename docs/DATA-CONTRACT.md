@@ -126,3 +126,36 @@ nothing can stop one person from posting, liking or subscribing as another, and 
 The website stays on GitHub Pages. A small CloudWatch API, running on the FastFlare VM itself, keeps the secret key,
 checks sign-in and ownership, and stores **everything in FastFlare Data** instead of its own database. This works
 with FastFlare Data exactly as it is today.
+
+## 9. Layout in FastFlare Data (with accounts, as now published)
+
+Values (`kv`) can only be written with the secret key, so everything users create goes in **lists**. The
+server stamps each item with its author (`by`), and the app only trusts an item whose `by` matches the
+expected owner. Everything is under `cw/`, so the store can hold other things too.
+
+| What | Where | Notes |
+|---|---|---|
+| Account | FastFlare Data user (`/users/signup`, `/users/signin`) | handle = username; the token is kept in this browser |
+| Handle → user | list `cw/handles/<handle>` | the owner posts one item at sign-up |
+| Profile | list `cw/u/<uid>/profile` | newest item by the owner wins: name, bio, avatar, banner |
+| A channel's videos | list `cw/u/<uid>/videos` | the video record; video id = `<uid>.<item id>` |
+| Public feed | lists `cw/index/videos`, `cw/index/zaps` | card copies of public uploads |
+| Edits | list `cw/v/<vid>/edits` | newest item by the owner wins; `{deleted:true}` removes the video |
+| Views | counter `cw/v/<vid>/views` | `once: true`: each user (or anonymous viewer id) counts once |
+| Likes / dislikes | sets `cw/v/<vid>/likes`, `cw/v/<vid>/dislikes` | a signed-in user can only add or remove themselves |
+| Comments | list `cw/v/<vid>/comments`, replies `cw/c/<vid>/<cid>/replies` | authors can delete their own; counters `…/ncomments`, `…/nreplies` |
+| Comment likes | set `cw/c/<vid>/<cid>/likes` | |
+| Subscribers | set `cw/ch/<uid>/subs` | count, plus "am I subscribed" |
+| My subscriptions, liked, watch later | lists `cw/u/<uid>/subs`, `…/liked`, `…/later` | newest on/off item per thing wins |
+| Playlists | list `cw/u/<uid>/playlists`, items `cw/pl/<id>/items` | |
+| Notifications | list `cw/u/<uid>/notifs` | comments and replies (posted by the commenter), plus new uploads and streams from subscriptions, worked out when read |
+| Live streams | list `cw/index/streams`; end marker `cw/s/<sid>/status` | FastFlare Live CDN's own `ended` flag decides live or replay |
+| Live chat, likes, viewers | list `cw/s/<sid>/chat` (long-poll), sets `cw/s/<sid>/likes`, `cw/s/<sid>/viewers` | |
+| Watch history | this browser only (localStorage) | lists are readable by anyone with the public key |
+
+Limits that follow from FastFlare Data, which the app explains to users:
+
+- **Private and unlisted** only hide a video from feeds and search. Anyone using the public key can still
+  read the record, including the FastFlare key: everything in a store is readable with the public key.
+- Account password changes and account deletion aren't in the published API (`DELETE /users/USER` needs the secret key).
+- Store owner, once: turn on `POST /data/ID/settings {"usersOnly":true}` with the secret key, so only signed-in users can post, count or join sets.

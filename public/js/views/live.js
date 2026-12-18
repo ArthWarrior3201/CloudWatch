@@ -1,4 +1,4 @@
-import { state, get, post, patch, appUrl, apiUrl, authHeaders, token } from '../api.js';
+import { state, get, post, patch, del, appUrl, apiUrl, authHeaders, token, BACKEND } from '../api.js';
 import { html, $, $$, icon, avatar, count, plural, ago, since, size, liveCard, emptyState, spinner, toast, el, richText, confirmBox } from '../ui.js';
 import { go, requireUser, here } from '../app.js';
 import { LivePlayer } from '../live-player.js';
@@ -75,6 +75,7 @@ export async function watchLive(ctx) {
     showMsg(html`<div><h2>This replay has expired</h2><p class="muted">Live recordings are kept for 30 days.</p><a class="btn" href="/@${s.channel.handle}" style="pointer-events:auto">Visit ${s.channel.name}</a></div>`);
   } else {
     player = new LivePlayer(vid, s.id, {
+      source: s.ff, // FastFlare Data: play straight from FastFlare Live CDN
       onStatus: (t) => { if (t) showMsg(html`<div>${t}</div>`); else ov.className = 'overlay hidden'; },
       onEnded: () => toReplay(),
       onNeedClick: (need) => {
@@ -149,16 +150,10 @@ function bindChat(s, on) {
   box.onclick = async (e) => {
     const b = e.target.closest('.rm'); if (!b) return;
     const id = b.closest('[data-m]').dataset.m;
-    try { await fetch(apiUrl(`/api/streams/${s.id}/chat/${id}`), { method: 'DELETE', headers: authHeaders() }); } catch {}
+    try { await del(`/api/streams/${s.id}/chat/${id}`); b.closest('[data-m]').remove(); } catch (er) { toast(er.message, true); }
   };
-  const es = new EventSource(apiUrl(`/api/streams/${s.id}/events`) + (s.pub ? `?pub=${encodeURIComponent(s.pub)}` : ''));
-  es.addEventListener('history', (e) => JSON.parse(e.data).forEach(add));
-  es.addEventListener('chat', (e) => add(JSON.parse(e.data)));
-  es.addEventListener('chat-remove', (e) => { const n = $(`[data-m="${JSON.parse(e.data).id}"]`, box); if (n) n.remove(); });
-  es.addEventListener('viewers', (e) => { const n = JSON.parse(e.data).viewers; $('#cvc').textContent = plural(n, 'viewer'); on.viewers && on.viewers(n); });
-  es.addEventListener('likes', (e) => on.likes && on.likes(JSON.parse(e.data).likes));
-  es.addEventListener('meta', (e) => on.meta && on.meta(JSON.parse(e.data)));
-  es.addEventListener('ended', () => { es.close(); const i = $('#chati'); if (i) { i.disabled = true; i.placeholder = 'The stream has ended'; } on.ended && on.ended(); });
+  const endedUi = () => { const i = $('#chati'); if (i) { i.disabled = true; i.placeholder = 'The stream has ended'; } on.ended && on.ended(); };
+  const viewers = (n) => { $('#cvc').textContent = plural(n, 'viewer'); on.viewers && on.viewers(n); };
   const f = $('#chatf');
   if (f) f.onsubmit = async (e) => {
     e.preventDefault();
@@ -166,6 +161,25 @@ function bindChat(s, on) {
     i.value = '';
     try { await post(`/api/streams/${s.id}/chat`, { text }); } catch (er) { toast(er.message, true); i.value = text; }
   };
+  // FastFlare Data: chat arrives by long-polling the chat list (see backends/fastflare-data.js).
+  if (BACKEND === 'fastflare-data') {
+    let ev = null, closed = false;
+    import('../backends/fastflare-data.js').then(({ openStreamEvents }) => {
+      if (closed) return;
+      ev = openStreamEvents({ id: s.id, owner: s.channel.id, status: s.status, ff: s.ff }, {
+        history: (ms) => ms.forEach(add), chat: add, viewers, likes: (n) => on.likes && on.likes(n), ended: endedUi,
+      });
+    });
+    return { close() { closed = true; if (ev) ev.close(); } };
+  }
+  const es = new EventSource(apiUrl(`/api/streams/${s.id}/events`) + (s.pub ? `?pub=${encodeURIComponent(s.pub)}` : ''));
+  es.addEventListener('history', (e) => JSON.parse(e.data).forEach(add));
+  es.addEventListener('chat', (e) => add(JSON.parse(e.data)));
+  es.addEventListener('chat-remove', (e) => { const n = $(`[data-m="${JSON.parse(e.data).id}"]`, box); if (n) n.remove(); });
+  es.addEventListener('viewers', (e) => viewers(JSON.parse(e.data).viewers));
+  es.addEventListener('likes', (e) => on.likes && on.likes(JSON.parse(e.data).likes));
+  es.addEventListener('meta', (e) => on.meta && on.meta(JSON.parse(e.data)));
+  es.addEventListener('ended', () => { es.close(); endedUi(); });
   return es;
 }
 
@@ -320,7 +334,7 @@ export async function goLive(ctx) {
     $('#links').classList.remove('hidden'); $('#lnk').value = appUrl(`/live/${L.sid}`);
     msg('You are live! Share the link with your viewers.');
     $('#chati').disabled = false;
-    es = bindChat({ id: L.sid, channel: { id: state.user.id }, status: 'live', pub: L.ownerKey }, {
+    es = bindChat({ id: L.sid, channel: { id: state.user.id }, status: 'live', pub: L.ownerKey, ff: { api: L.api, id: L.id, key: L.key } }, {
       viewers: (n) => { $('#s-view').textContent = count(n); },
       likes: (n) => { $('#s-like').textContent = count(n); },
     });
@@ -367,7 +381,9 @@ export async function goLive(ctx) {
     try { if (rec && rec.state !== 'inactive') rec.stop(); } catch {}
     if (cur) {
       clearInterval(cur.beat); clearInterval(cur.tick);
-      fetch(apiUrl(`/api/streams/${cur.sid}/end`), { method: 'POST', headers: authHeaders(), keepalive: true }).catch(() => {});
+      // keepalive lets the server-mode request finish even if the page is closing.
+      if (BACKEND === 'fastflare-data') post(`/api/streams/${cur.sid}/end`).catch(() => {});
+      else fetch(apiUrl(`/api/streams/${cur.sid}/end`), { method: 'POST', headers: authHeaders(), keepalive: true }).catch(() => {});
       fetch(`${cur.api}/cdn/live/${cur.id}/end`, { method: 'POST', headers: { 'X-FF-Publish': cur.token }, keepalive: true }).catch(() => {});
     }
     if (es) { es.close(); es = null; }

@@ -218,11 +218,11 @@ export function comments(box, v, { onSeek, compact = false } = {}) {
     if (e.target.closest('[data-clike]')) {
       if (!requireUser('like comments')) return;
       const b = e.target.closest('[data-clike]'), on = !b.classList.contains('on');
-      const r = await post(`/api/comments/${id}/like`, { on });
+      const r = await post(`/api/comments/${id}/like?${commentQs(v, c)}`, { on });
       b.classList.toggle('on', r.liked); set(b, html`${icon('like', r.liked ? 'ok' : '')}`); $('.lc', c).textContent = r.likes ? count(r.likes) : '';
     } else if (e.target.closest('[data-cdel]')) {
       if (!await confirmBox('Delete comment?', 'This can\'t be undone.')) return;
-      await del(`/api/comments/${id}`); c.remove(); toast('Comment deleted');
+      await del(`/api/comments/${id}?${commentQs(v, c)}`); c.remove(); toast('Comment deleted');
     } else if (e.target.closest('[data-creply]')) {
       if (!requireUser('reply')) return;
       const slot = $('.reply-slot', c);
@@ -230,7 +230,7 @@ export function comments(box, v, { onSeek, compact = false } = {}) {
       set(slot, html`<form class="comment-form" style="margin:8px 0">${avatar(me, 'sm')}<div class="grow"><textarea placeholder="Add a reply…" maxlength="2000" required></textarea><div class="fa"><button type="button" class="btn ghost sm" data-cancel>Cancel</button><button class="btn primary sm">Reply</button></div></div></form>`);
       const f = $('form', slot);
       formBehaviour(f, async (text) => {
-        const r = await post(`/api/videos/${v.id}/comments`, { body: text, parentId: Number(c.dataset.parent || id) });
+        const r = await post(`/api/videos/${v.id}/comments`, { body: text, parentId: String(c.dataset.parent || id) });
         const target = c.dataset.parent ? c.parentElement : $('.replies', c);
         target.insertAdjacentHTML('beforeend', String(commentHtml(r.comment)));
         slot.innerHTML = '';
@@ -260,6 +260,8 @@ function formBehaviour(f, submit, cancel) {
   };
 }
 let canModerate = false;
+// Which video (and parent comment) a comment belongs to; needed by the FastFlare Data backend.
+const commentQs = (v, c) => new URLSearchParams({ video: v.id, ...(c.dataset.parent ? { parent: c.dataset.parent } : {}) }).toString();
 function commentHtml(c) {
   return html`<div class="comment" data-id="${c.id}" ${c.parentId ? html`data-parent="${c.parentId}"` : ''}>
     <a href="/@${c.author.handle}">${avatar(c.author, c.parentId ? 'sm' : 'md')}</a>

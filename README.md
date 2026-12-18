@@ -90,20 +90,35 @@ behind HTTPS (for example Caddy or nginx) before going live from other machines.
 - Best in Chrome, Edge and Firefox. iPhone viewers can watch stored videos. For live streams on iPhone, it depends on the video format the broadcaster's browser records in.
 - Live video goes through the FastFlare VM, so its upload speed limits how many people can watch at once.
 
-## Moving to FastFlare Data (no CloudWatch server)
+## Running with no server: GitHub Pages + FastFlare
 
-The plan is to run CloudWatch with **no server of its own**: the website on GitHub Pages, and videos,
-live streams and all the small data (subscribers, thumbnails, comments…) on the FastFlare VM. That
-waits for **FastFlare Data** (`data.html`). Already prepared:
+CloudWatch can run with **no server of its own**: the website on GitHub Pages; videos on FastFlare CDN;
+live streams on FastFlare Live CDN; and accounts, subscribers, comments, likes, views, playlists and
+live chat on **FastFlare Data**. All of it is tested end to end.
 
-- `docs/DATA-CONTRACT.md`: everything CloudWatch needs FastFlare Data to store and do, plus open questions.
-- `public/config.js` → `BACKEND: 'fastflare-data'` switches the app to `public/js/backends/fastflare-data.js`,
-  which lists every call the app makes (54 routes), ready to be implemented on FastFlare Data.
-- `public/ff-sw.js` + `public/js/ff-media.js`: videos and pictures play straight from FastFlare CDN (the
-  worker adds the `X-FF-Key` header, seeking included).
-- `LivePlayer` with `source: { api, id, key }` plays live streams and replays straight from FastFlare Live CDN.
+1. Open <https://arthwarrior3201.github.io/FastFlare/data.html> and press **Create Store**. Save the keys file.
+   The **secret key** stays with you; never put it in the site.
+2. In `public/config.js`, set:
 
-Until then, the default `BACKEND: 'server'` keeps using the API in `server/`.
+   ```js
+   BACKEND: 'fastflare-data',
+   DATA_STORE: 'your store ID',
+   DATA_PUBLIC_KEY: 'ffp_… (the public key)',
+   ```
+
+3. Push. The Pages workflow publishes the site.
+
+Optional, with the secret key: `POST /data/ID/settings {"usersOnly":true}` lets only signed-in users post,
+count or join sets. Views from signed-out visitors then stop counting.
+
+How it works and what it can't do: see `docs/DATA-CONTRACT.md` §9. In short:
+- Each user's posts are stamped with their account by FastFlare Data, and only the owner's items count as profiles, videos and edits.
+- Views count once per account, or once per browser for signed-out visitors.
+- Private and unlisted videos are only hidden from feeds; they aren't secret.
+- Watch history stays in the browser.
+- Password changes and account deletion aren't available yet.
+
+With `BACKEND: 'server'` (the default) the site uses the CloudWatch API in `server/` instead.
 
 ## Deploying (GitHub Pages + an API server)
 

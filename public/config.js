@@ -10,4 +10,7 @@ window.CLOUDWATCH = Object.freeze({
   API_BASE: '',
   BACKEND: 'server',
   FASTFLARE_API: 'https://129-225-87-247.sslip.io',
+  // FastFlare Data store (only for BACKEND: 'fastflare-data'). The PUBLIC key only (ffp_…), never the secret one.
+  DATA_STORE: '',
+  DATA_PUBLIC_KEY: '',
 });
